@@ -1,0 +1,46 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "atmo-usage",
+  "name": "Atmo Usage",
+  "version": "0.1.0",
+  "description": "Spend, tokens and remaining balance from your Atmo Router dashboard, switchable between 24h, 7d, 30d and all time.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "atmo-usage",
+        "title": "Atmo Usage",
+        "icon": "gauge",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "baseUrl",
+        "title": "Dashboard URL",
+        "type": "string",
+        "default": "https://atmorouter.dev",
+        "placeholder": "https://atmorouter.dev"
+      },
+      {
+        "key": "userId",
+        "title": "User ID",
+        "type": "string",
+        "default": "",
+        "placeholder": "6236cdad-bc24-46c6-839d-7d872d5f8f38"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" },
+    { "kind": "settings:own" }
+  ]
+}
