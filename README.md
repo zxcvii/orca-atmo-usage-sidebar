@@ -3,9 +3,9 @@
 An Orca sidebar panel for an [Atmo Router](https://atmorouter.dev) account: recorded spend, total
 tokens and available balance, switchable between **24h**, **7d**, **30d** and **all time**.
 
-The worker calls the same two endpoints the dashboard uses (`/api/dashboard/usage-stats` and
-`/api/dashboard/balance`) with your `atmo_session` cookie. The panel itself never touches the
-network.
+The worker calls the same endpoints the dashboard uses (`/api/dashboard/usage-stats`,
+`/api/dashboard/balance` and `/api/dashboard/catalog`) with your `atmo_session` cookie. The panel
+itself never touches the network.
 
 ## Connect
 
@@ -23,9 +23,14 @@ the panel, its storage, or the manifest. Disconnect clears it.
 - **Total tokens** (input + output, compact) with the split underneath.
 - **Available balance**, fetched on its own shorter cache.
 - Spend by provider, sorted by cost.
+- **Models**: the Atmo Router model catalog with each model's input/output price per 1M tokens,
+  context window and max output. Sort by **cheapest**, **most expensive** or **largest context**,
+  and search by model id or family.
 
-Usage is cached 30 s per range and balance 20 s, so pulling a range and flipping back is instant.
-Failures are never cached: fix the cookie and press Refresh.
+Usage is cached 30 s per range, balance 20 s and the model catalog 60 s, so pulling a range and
+flipping back is instant. Failures are never cached: fix the cookie and press Refresh. The Models
+section has its own refresh button, so you can refetch the catalog without reloading spend and
+balance.
 
 ## Develop
 

@@ -5,6 +5,8 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import type {
   BalanceResult,
   BalanceSummary,
+  CatalogModel,
+  CatalogResult,
   ConnectionState,
   Failure,
   ModelRow,
@@ -18,6 +20,7 @@ const SESSION_SECRET = 'atmoSession'
 const DEFAULT_BASE_URL = 'https://atmorouter.dev'
 const USAGE_TTL_MS = 30_000
 const BALANCE_TTL_MS = 20_000
+const CATALOG_TTL_MS = 60_000
 const REQUEST_TIMEOUT_MS = 15_000
 
 const RANGES: readonly RangeId[] = ['24h', '7d', '30d', 'all']
@@ -29,6 +32,10 @@ function num(value: unknown): number {
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+function bool(value: unknown): boolean {
+  return value === true
 }
 
 /** `{ a: {...}, b: {...} }` -> rows sorted by cost, ignoring entries with no traffic. */
@@ -57,6 +64,7 @@ type Cache<T> = { at: number; range?: RangeId; value: T }
 export default function activate(orca: OrcaWorkerApi): void {
   const usageCache = new Map<RangeId, Cache<UsageResult>>()
   let balanceCache: Cache<BalanceResult> | null = null
+  let catalogCache: Cache<CatalogResult> | null = null
 
   async function settingsSnapshot(): Promise<{ baseUrl: string; userId: string }> {
     const all = await orca.settings.get()
@@ -227,6 +235,41 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  async function fetchCatalog(force = false): Promise<CatalogResult> {
+    if (!force && catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) {
+      return catalogCache.value
+    }
+    try {
+      const { userId } = await settingsSnapshot()
+      if (userId === '') {
+        return failure('no_user', 'Set your Atmo user id in this plugin\'s settings.')
+      }
+      const body = (await dashboard('/api/dashboard/catalog', { user_id: userId })) as {
+        data?: unknown
+      }
+      if (!Array.isArray(body?.data)) {
+        throw Object.assign(new Error('Atmo Router sent no catalog data.'), { atmoCode: 'malformed' })
+      }
+      const models: CatalogModel[] = (body.data as Record<string, unknown>[]).map((entry) => ({
+        id: str(entry.id),
+        family: str(entry.family),
+        inputPrice: num(entry.input_price),
+        outputPrice: num(entry.output_price),
+        cachedInputPrice: num(entry.cached_input_price),
+        contextLength: num(entry.context_length),
+        maxOutput: num(entry.max_output),
+        modality: str(entry.modality),
+        supportsCache: bool(entry.supports_cache),
+        enabled: bool(entry.enabled)
+      }))
+      const value: CatalogResult = { ok: true, models, fetchedAt: Date.now() }
+      catalogCache = { at: Date.now(), value }
+      return value
+    } catch (error) {
+      return toFailure(error)
+    }
+  }
+
   orca.panels.handle('connection.get', () => connectionState())
 
   orca.panels.handle('connection.save', async ({ userId, cookie }) => {
@@ -238,6 +281,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       // A different account (or a refreshed cookie) changes both numbers.
       usageCache.clear()
       balanceCache = null
+      catalogCache = null
     }
     return connectionState()
   })
@@ -246,12 +290,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.secrets.delete(SESSION_SECRET)
     usageCache.clear()
     balanceCache = null
+    catalogCache = null
     return connectionState()
   })
 
   orca.panels.handle('usage.get', ({ range }) => fetchUsage(RANGES.includes(range) ? range : '24h'))
 
   orca.panels.handle('balance.get', () => fetchBalance())
+
+  orca.panels.handle('catalog.get', ({ force }) => fetchCatalog(force === true))
 
   orca.log('atmo-usage worker ready')
 }

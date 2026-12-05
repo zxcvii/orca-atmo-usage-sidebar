@@ -5,12 +5,17 @@ import {
   Box,
   Button,
   Callout,
+  EmptyState,
   Heading,
   Grid,
+  IconButton,
   Input,
+  List,
+  ListItem,
   plugin,
   read,
   Row,
+  Select,
   Separator,
   set,
   Skeleton,
@@ -24,6 +29,8 @@ import {
 } from 'orca'
 import type {
   BalanceResult,
+  CatalogModel,
+  CatalogResult,
   ConnectionState,
   RangeId,
   UsageResult
@@ -37,6 +44,20 @@ const connection = atom<ConnectionState | null>(null)
 const loading = atom(false)
 /** What the person typed in the connect form; empty until they paste a cookie. */
 const cookieDraft = atom('')
+/** The model catalog, and how the person wants it ordered and filtered. */
+const catalog = atom<CatalogResult | null>(null)
+const catalogSort = atom<CatalogSort>('catalogSort', 'cheapest', { persist: 'plugin' })
+const catalogQuery = atom('catalogQuery', '', { persist: 'plugin' })
+/** True only while the catalog alone is being fetched, so its own Refresh can spin on its own. */
+const catalogLoading = atom(false)
+
+type CatalogSort = 'cheapest' | 'mostExpensive' | 'largestContext'
+
+const SORTS: readonly { value: CatalogSort; label: string }[] = [
+  { value: 'cheapest', label: 'Cheapest first' },
+  { value: 'mostExpensive', label: 'Most expensive first' },
+  { value: 'largestContext', label: 'Largest context first' }
+]
 
 const RANGES: readonly { value: RangeId; label: string }[] = [
   { value: '24h', label: '24h' },
@@ -54,11 +75,27 @@ async function loadBalance(): Promise<void> {
   set(balance, await plugin.request('balance.get'))
 }
 
+async function loadCatalog(force = false): Promise<void> {
+  set(catalog, await plugin.request('catalog.get', { force }))
+}
+
+/** Refreshes only the Models section, without toggling the whole-panel loading state. */
+async function refreshCatalog(): Promise<void> {
+  set(catalogLoading, true)
+  try {
+    await loadCatalog(true)
+  } finally {
+    set(catalogLoading, false)
+  }
+}
+
 async function refresh(): Promise<void> {
   set(loading, true)
+  set(catalogLoading, true)
   try {
-    await Promise.all([loadUsage(), loadBalance(), loadConnection()])
+    await Promise.all([loadUsage(), loadBalance(), loadConnection(), loadCatalog()])
   } finally {
+    set(catalogLoading, false)
     set(loading, false)
   }
 }
@@ -88,7 +125,8 @@ async function saveCookie(): Promise<void> {
     set(cookieDraft, '')
     set(usage, null)
     set(balance, null)
-    await Promise.all([loadUsage(), loadBalance()])
+    set(catalog, null)
+    await Promise.all([loadUsage(), loadBalance(), loadCatalog()])
   } finally {
     set(loading, false)
   }
@@ -100,6 +138,7 @@ async function forgetCookie(): Promise<void> {
     set(connection, await plugin.request('connection.forget'))
     set(usage, null)
     set(balance, null)
+    set(catalog, null)
   } finally {
     set(loading, false)
   }
@@ -108,7 +147,7 @@ async function forgetCookie(): Promise<void> {
 /** Runs once before the first render; what it pushes to `subscriptions` ends with the panel. */
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push({ dispose: () => {} })
-  void loadConnection().then(() => Promise.all([loadUsage(), loadBalance()]))
+  void loadConnection().then(() => Promise.all([loadUsage(), loadBalance(), loadCatalog()]))
 }
 
 /* ---------- formatting ---------- */
@@ -131,6 +170,33 @@ function money(value: number): string {
 
 function requests(value: number): string {
   return value.toLocaleString()
+}
+
+/* ---------- catalog ---------- */
+
+/** Cheapest/most expensive sort on the combined price; largest context on context length. */
+function sortModels(models: readonly CatalogModel[], sort: CatalogSort): CatalogModel[] {
+  const rows = [...models]
+  rows.sort((a, b) => {
+    if (sort === 'largestContext') {
+      return b.contextLength - a.contextLength || a.id.localeCompare(b.id)
+    }
+    const pa = a.inputPrice + a.outputPrice
+    const pb = b.inputPrice + b.outputPrice
+    const direction = sort === 'mostExpensive' ? -1 : 1
+    return direction * (pa - pb) || a.id.localeCompare(b.id)
+  })
+  return rows
+}
+
+/** Case-insensitive match of the query against the model id and family. */
+function filterModels(models: readonly CatalogModel[], query: string): CatalogModel[] {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') return [...models]
+  return models.filter(
+    (model) =>
+      model.id.toLowerCase().includes(needle) || model.family.toLowerCase().includes(needle)
+  )
 }
 
 /* ---------- small pieces ---------- */
@@ -211,11 +277,41 @@ function ProviderTable(props: { rows: { name: string; requests: number; cost: nu
   )
 }
 
+function CatalogList(props: { models: readonly CatalogModel[] }) {
+  return (
+    <Stack gap="xs">
+      <Text muted size="xs">
+        Prices are USD per 1M tokens.
+      </Text>
+      <Box maxHeight={360} scroll="y">
+        <List label="Model catalog">
+          {props.models.map((model) => (
+            <ListItem
+              key={model.id}
+              title={model.id}
+              description={[
+                model.family || '—',
+                `in ${money(model.inputPrice)}`,
+                `out ${money(model.outputPrice)}`,
+                `ctx ${compact(model.contextLength)}`
+              ].join(' · ')}
+            />
+          ))}
+        </List>
+      </Box>
+    </Stack>
+  )
+}
+
 export default function Panel() {
   const current = read(range)
   const loadingNow = read(loading)
+  const catalogBusy = read(catalogLoading)
   const usageAnswer = read(usage)
   const balanceAnswer = read(balance)
+  const catalogAnswer = read(catalog)
+  const sort = read(catalogSort)
+  const query = read(catalogQuery)
   const state = read(connection)
 
   const summary = usageAnswer?.ok === true ? usageAnswer.summary : null
@@ -227,6 +323,16 @@ export default function Panel() {
   const needsConnect = failureMessage !== null || (state !== null && !state.hasSession)
 
   const tokens = summary ? summary.inputTokens + summary.outputTokens : 0
+
+  const catalogModels: CatalogModel[] =
+    catalogAnswer?.ok === true
+      ? sortModels(filterModels(catalogAnswer.models, query), sort)
+      : []
+  const catalogFailed =
+    catalogAnswer?.ok === false && catalogAnswer.code !== 'no_session' && catalogAnswer.code !== 'no_user'
+      ? catalogAnswer.message
+      : null
+  const catalogEmpty = catalogAnswer?.ok === true && catalogAnswer.models.length === 0
 
   return (
     <Stack gap="md">
@@ -321,6 +427,64 @@ export default function Panel() {
         </>
       ) : loadingNow ? (
         <Skeleton shape="block" lines={6} label="Loading providers" />
+      ) : null}
+
+      <Separator />
+      <Row justify="between" align="center">
+        <Text weight="medium" size="sm">
+          Models
+        </Text>
+        <Row gap="xs" align="center">
+          {catalogAnswer?.ok === true ? (
+            <Text muted size="xs">
+              {catalogModels.length} of {catalogAnswer.models.length}
+            </Text>
+          ) : null}
+          <IconButton
+            icon="refresh"
+            label="Refresh models"
+            tooltip="Refresh the model catalog"
+            size="sm"
+            disabled={catalogBusy}
+            onPress={() => void refreshCatalog()}
+          />
+        </Row>
+      </Row>
+
+      <Row gap="sm" align="end" wrap>
+        <Box grow>
+          <Input
+            label="Search models"
+            labelHidden
+            type="search"
+            placeholder="Search model or family"
+            value={query}
+            onChange={(value) => set(catalogQuery, value)}
+          />
+        </Box>
+        <Select
+          label="Order models"
+          labelHidden
+          value={sort}
+          options={SORTS.map((entry) => ({ value: entry.value, label: entry.label }))}
+          onChange={(value) => set(catalogSort, value as CatalogSort)}
+        />
+      </Row>
+
+      {catalogFailed ? (
+        <Callout tone="danger" title="Catalog unavailable" icon="warning">
+          <Text size="xs">{catalogFailed}</Text>
+        </Callout>
+      ) : catalogAnswer?.ok === true && catalogModels.length === 0 ? (
+        <EmptyState
+          title={catalogEmpty ? 'No models in the catalog' : 'No models match'}
+          description={catalogEmpty ? 'Atmo Router returned no models.' : 'Try a different search.'}
+          icon="search"
+        />
+      ) : catalogAnswer?.ok === true ? (
+        <CatalogList models={catalogModels} />
+      ) : catalogBusy || loadingNow ? (
+        <Skeleton shape="block" lines={6} label="Loading models" />
       ) : null}
     </Stack>
   )

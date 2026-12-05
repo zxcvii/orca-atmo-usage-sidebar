@@ -37,6 +37,37 @@ const connected = {
   protection: 'os-keyring'
 }
 
+const catalog = {
+  ok: true as const,
+  fetchedAt: Date.now(),
+  models: [
+    {
+      id: 'ali/kimi-k3',
+      family: 'Alibaba Cloud',
+      inputPrice: 0.6,
+      outputPrice: 3,
+      cachedInputPrice: 0.06,
+      contextLength: 1_000_000,
+      maxOutput: 0,
+      modality: 'text,image',
+      supportsCache: true,
+      enabled: true
+    },
+    {
+      id: 'ag/gemini-4-carbon',
+      family: 'Antigravity',
+      inputPrice: 3.97,
+      outputPrice: 19.85,
+      cachedInputPrice: 0.397,
+      contextLength: 1_048_576,
+      maxOutput: 262_144,
+      modality: 'text,image',
+      supportsCache: true,
+      enabled: true
+    }
+  ]
+}
+
 const rejected = {
   ok: false as const,
   code: 'unauthorized',
@@ -52,6 +83,11 @@ export default defineCheck({
         userId: '',
         hasSession: false,
         protection: 'os-keyring'
+      },
+      'catalog.get': {
+        ok: false,
+        code: 'no_session',
+        message: 'No Atmo session saved. Paste your atmo_session cookie to connect.'
       }
     }
   },
@@ -60,7 +96,8 @@ export default defineCheck({
     requests: {
       'connection.get': connected,
       'usage.get': { ok: true, summary },
-      'balance.get': { ok: true, balance: { balance: 0.533414, fetchedAt: Date.now() } }
+      'balance.get': { ok: true, balance: { balance: 0.533414, fetchedAt: Date.now() } },
+      'catalog.get': catalog
     }
   },
   /** A rejected cookie. */
@@ -68,7 +105,8 @@ export default defineCheck({
     requests: {
       'connection.get': connected,
       'usage.get': rejected,
-      'balance.get': rejected
+      'balance.get': rejected,
+      'catalog.get': rejected
     }
   }
 })

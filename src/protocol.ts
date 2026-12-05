@@ -37,6 +37,26 @@ export type UsageSummary = {
 
 export type BalanceSummary = { balance: number; fetchedAt: number }
 
+/** One catalog entry, normalized for the panel. Prices are US dollars per million tokens. */
+export type CatalogModel = {
+  id: string
+  family: string
+  /** Effective (discounted) price per 1M input tokens. */
+  inputPrice: number
+  /** Effective (discounted) price per 1M output tokens. */
+  outputPrice: number
+  /** Effective price per 1M cached input tokens. */
+  cachedInputPrice: number
+  contextLength: number
+  maxOutput: number
+  modality: string
+  supportsCache: boolean
+  enabled: boolean
+}
+
+/** The model catalog for the account. */
+export type CatalogResult = { ok: true; models: CatalogModel[]; fetchedAt: number } | Failure
+
 /** A failed call: the panel renders `message` instead of numbers. */
 export type Failure = { ok: false; code: string; message: string }
 
@@ -67,5 +87,7 @@ declare module 'orca' {
     'usage.get': { input: { range: RangeId }; output: UsageResult }
     /** The account's remaining balance. Cached for 20 s. */
     'balance.get': { output: BalanceResult }
+    /** The model catalog. Cached for 60 s; `force` bypasses the cache. */
+    'catalog.get': { input: { force?: boolean }; output: CatalogResult }
   }
 }
